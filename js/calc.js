@@ -72,8 +72,17 @@
      913,32 $ ; Commission de l'assurance-emploi du Canada, taux de 2027, consulté le 31 octobre 2026,
      https://www.canada.ca/fr/emploi-developpement-social/programmes/assurance-emploi/ae-liste/rapports/cotisation/taux2027.html).
      Crédit québécois pour dividendes non déterminés : 2,69 %.
-     Ce qui ne suit pas cet indice reste à 2026 en attendant : RRQ, RQAP, prime d'assurance médicaments,
-     Allocation canadienne pour enfants (indexée en juillet). Tout sera remplacé par les montants officiels. */
+     Montants officiels, consultés le 23 décembre 2026 :
+     - RRQ : maximum des gains admissibles de 76 700 $ et maximum supplémentaire de 87 400 $, taux inchangés
+       (Retraite Québec, https://www.retraitequebec.gouv.qc.ca/en/benefits-amounts-key-data) ;
+     - RQAP : revenu maximal assurable de 106 000 $, taux de l'employé de 0,430 % (Revenu Québec, principaux changements
+       pour 2027, https://www.revenuquebec.ca/fr/entreprises/retenues-a-la-source-et-cotisations-de-lemployeur/employeur-principaux-changements-2027/).
+       Taux 2027 du travailleur autonome : source non trouvée, celui de 2026 (0,764 %) est gardé ;
+     - Allocation famille : seuils de réduction de 62 169 $ (couple) et de 45 328 $ (monoparental) (ministère des Finances du
+       Québec, Paramètres du régime d'imposition des particuliers 2027,
+       https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTFR_RegimeImpot2027.pdf).
+     Ce qui reste à 2026 en attendant : prime d'assurance médicaments dès juillet, Allocation canadienne pour enfants
+     (indexée en juillet). */
   const INDEX_2027 = { federal: 0.026, quebec: 0.0315 };
   const P2027 = (() => {
     const p = structuredClone(P2026), f = 1 + INDEX_2027.federal, q = 1 + INDEX_2027.quebec;
@@ -85,7 +94,9 @@
     p.quebec.montantBase = dollar(p.quebec.montantBase, q);
     p.deductionTravailleur.max = cinq(p.deductionTravailleur.max, q);
     p.fss.seuil1 = cinq(p.fss.seuil1, q); p.fss.seuil2 = cinq(p.fss.seuil2, q);   // les deux seuils du Fonds des services de santé
-    for (const k of ["max", "min", "seuilCouple", "seuilMono", "monoMax", "monoMin", "fournitures"]) p.allocationFamille[k] = dollar(p.allocationFamille[k], q);
+    for (const k of ["max", "min", "monoMax", "monoMin", "fournitures"]) p.allocationFamille[k] = dollar(p.allocationFamille[k], q);
+    p.allocationFamille.seuilCouple = 62169; p.allocationFamille.seuilMono = 45328;
+    p.rrq.mga = 76700; p.rrq.mgs = 87400; p.rqap.max = 106000;
     for (const k of Object.keys(p.medicaments.deductions)) p.medicaments.deductions[k] = dollar(p.medicaments.deductions[k], q);
     p.garde.quebec.moins7 = cinq(p.garde.quebec.moins7, q); p.garde.quebec.autres = cinq(p.garde.quebec.autres, q);
     p.garde.quebec.taux = p.garde.quebec.taux.map(([seuil, taux]) => [cinq(seuil, q), taux]);
@@ -855,7 +866,8 @@
      au Québec, déduction pour travailleurs, et un crédit de 10 % des cotisations syndicales
      (elles ne baissent pas le revenu net du Québec). Crédits fédéraux : montant de base
      (et le montant pour personne à charge admissible, s'il y a lieu), montant canadien pour
-     emploi, RRQ de base, AE et RQAP. Aucune cotisation au FSS sur un salaire (l'employeur la paie). */
+     emploi, RRQ de base, AE et RQAP. Aucune cotisation au FSS sur un salaire (l'employeur la paie), mais
+     bien sur les autres revenus (placements, location, rentes). */
   function impotSalarie(o) {
     const s = Math.max(0, o.salaire || 0), q = PAR.rrq, r = PAR.rrqSalarie;
     const assiette = borne(s - q.exemption, 0, q.mga - q.exemption);
@@ -868,10 +880,10 @@
     const netQc = Math.max(0, netAvantGarde - deductionTravailleur(s));
     const creditsFed = Math.min(PAR.montantEmploi, s) + rrqBase + ae + rqap;
     const { fed, qc } = impotsDeBase(netFed, netQc, creditsFed, 0, 0, syndicat * CREDIT_SYNDICAT_QC, o.personneACharge);
-    const total = fed + qc + rrqBase + rrqSupp + rqap + ae;
+    const cotisationFss = fss(autres), total = fed + qc + rrqBase + rrqSupp + rqap + ae + cotisationFss;
     const brut = s + autres;
     return { revenu: brut, imposable: netFed, imposableQc: netQc, revenuNetFed: netFed, revenuNetQc: netQc,
-      fed, qc, rrq: rrqBase + rrqSupp, rqap, ae, fss: 0, total,
+      fed, qc, rrq: rrqBase + rrqSupp, rqap, ae, fss: cotisationFss, total,
       net: brut - total - (o.rpa || 0) - (o.syndicat || 0), tauxMoyen: brut > 0 ? total / brut : 0 };
   }
 
@@ -1056,25 +1068,26 @@
      reste dans la société, imposé au taux des PME : c'est un report, pas
      une économie définitive. */
   function comparerSociete(o) {
-    const part = impotParticulier(o);
-    const profit = Math.max(0, o.revenu - (o.depensesPro || 0) - o.fraisSociete);
-    const impotSociete = profit * o.tauxSociete;
-    const disponible = profit - impotSociete;
+    // Conjoints au sens de l'impôt : mêmes transferts de crédits des deux côtés.
+    const enCouple = r => o.conjoint ? transfertsConjoints(r, o.conjoint)[0] : r, depenses = o.depensesPro || 0;
+    const part = enCouple(impotParticulier(o)), netPart = part.net - depenses;
+    const enSociete = dividendes => enCouple(impotSociete({ ...o, retrait: "fixe", retraitFixe: dividendes }));
+    const { profit, impotSociete: impotSoc, disponible } = enSociete(0).societe;
     // Dividende nécessaire pour obtenir le besoin net (recherche binaire).
     let bas = 0, haut = disponible;
     for (let i = 0; i < 60; i++) {
       const milieu = (bas + haut) / 2;
-      if (impotDividendes(milieu).net < o.besoinNet) bas = milieu; else haut = milieu;
+      if (enSociete(milieu).net < o.besoinNet) bas = milieu; else haut = milieu;
     }
     const dividendes = Math.min(disponible, haut);
-    const perso = impotDividendes(dividendes);
+    const perso = enSociete(dividendes);
     const retenu = disponible - dividendes;
     return {
-      particulier: { impot: part.total, net: part.net, apresBesoin: part.net - o.besoinNet },
-      societe: { profit, impotSociete, dividendes, impotPerso: perso.total, netPerso: perso.net, retenu,
-        impot: impotSociete + perso.total, fraisSociete: o.fraisSociete,
+      particulier: { impot: part.total, net: netPart, apresBesoin: netPart - o.besoinNet },
+      societe: { profit, impotSociete: impotSoc, dividendes, impotPerso: perso.total, netPerso: perso.net, retenu,
+        impot: impotSoc + perso.total, fraisSociete: o.fraisSociete,
         suffisant: perso.net >= o.besoinNet - 1 },
-      reportAnnuel: part.total - (impotSociete + perso.total) - o.fraisSociete,
+      reportAnnuel: part.total - (impotSoc + perso.total) - o.fraisSociete,
     };
   }
 
@@ -1132,16 +1145,21 @@
       // Taux variable (marge) : l'écart du scénario s'applique tout de suite.
       x.tauxCourant = d.type === "marge" ? Math.max(0, d.taux + ecart) : d.taux;
       // Amortissement restant au départ, gardé au renouvellement (on ne le rallonge pas).
+      x.minimumDepart = d.interetsSeulement ? x.s * tauxMensuel(d, x.tauxCourant) : x.paiementMensuel;
       x.nRestant = d.type === "hypotheque" && !d.interetsSeulement ? moisRestants(x.s, tauxMensuel(d, x.tauxCourant), x.paiementMensuel) : Infinity;
       return x;
     });
     const mois = [], parAn = [];
-    let interetsTotaux = 0, interetsNetsTotaux = 0, extraLibre, reserve = 0, gainsAttente = 0;
+    let interetsTotaux = 0, interetsNetsTotaux = 0, extraLibre, libreAutre, reserve = 0, gainsAttente = 0;
     // L'argent en attente (plafond de remboursement anticipé atteint) est placé à court terme
     // jusqu'au prochain droit de remboursement : 2,4 % par an selon les normes de projection 2026.
     const rAttente = Math.pow(1 + (o.rendementAttente ?? 2.4) / 100, 1 / 12) - 1;
     const max = o.moisMax || 480;
-    const minimumsDepart = ds.reduce((a, d) => a + (d.interetsSeulement ? d.s * tauxMensuel(d, d.tauxCourant) : d.paiementMensuel), 0);
+    const minimumsDepart = ds.reduce((a, d) => a + d.minimumDepart, 0);
+    // Part du ou de la partenaire dans les paiements de départ : une fois la dette payée, cet argent lui revient.
+    const minimumsAutre = ds.reduce((a, d) => a + d.minimumDepart * (1 - borne((d.paiementMoi ?? 100) / 100, 0, 1)), 0);
+    // Versement d'avril : un montant fixe, ou une fonction de l'année du plan (0 = la première).
+    const forfaitAnnee = a => typeof o.forfaitsAnnuels === "function" ? Math.max(0, o.forfaitsAnnuels(a)) : o.forfaitsAnnuels || 0;
     const extraAnnee = a => o.extraParAnnee ? Math.max(0, o.extraParAnnee(a)) : (o.extraMensuel || 0);
     for (let m = 0; m < max; m++) {
       const date = new Date(debut.getFullYear(), debut.getMonth() + m, 1);
@@ -1154,12 +1172,13 @@
           d.privilegeRestant = d.type === "hypotheque" ? Math.max(0, (d.s + deja) * (d.privilege || 0) / 100 - deja) : Infinity;
         });
       }
-      let interetsMois = 0, interetsEtudes = 0, minimumsPayes = 0;
+      let interetsMois = 0, interetsEtudes = 0, minimumsPayes = 0, minimumsAutreLibres = 0;
       for (const d of ds) {
         // Renouvellement : à la fin du terme, puis à chaque nouveau terme (5 ans par défaut).
         const moisDepuis = d.finTerme ? (date.getFullYear() - d.finTerme.getFullYear()) * 12 + date.getMonth() - d.finTerme.getMonth() : -1;
         d.auRenouvellement = moisDepuis >= 0 && moisDepuis % (12 * (d.dureeTerme || 5)) === 0;
-        if (d.s <= 0.005) continue;
+        const partAutre = 1 - borne((d.paiementMoi ?? 100) / 100, 0, 1);
+        if (d.s <= 0.005) { minimumsAutreLibres += d.minimumDepart * partAutre; continue; }
         if (d.auRenouvellement) {
           d.tauxCourant = Math.max(0, (d.tauxRenouvellement || d.taux) + ecart);
           // Nouveau paiement : même amortissement restant, au nouveau taux.
@@ -1172,7 +1191,7 @@
         interetsNetsTotaux += i * (1 - (d.creditImpot || 0) / 100);
         if (d.creditImpot) interetsEtudes += i;
         const paye = Math.min(d.s + i, d.interetsSeulement ? i : d.paiementMensuel);
-        minimumsPayes += paye;
+        minimumsPayes += paye; minimumsAutreLibres += Math.max(0, d.minimumDepart - paye) * partAutre;
         d.s = d.s + i - paye;
         if (isFinite(d.nRestant)) d.nRestant = Math.max(0, d.nRestant - 1);
         if (d.s <= 0.005) { d.s = 0; d.fin = d.fin || date; }
@@ -1182,7 +1201,7 @@
       // au renouvellement.
       const gain = reserve * rAttente; gainsAttente += gain;
       let extra = budget === null ? 0 : Math.max(0, budget - minimumsPayes) + reserve + gain;
-      if (budget !== null && o.forfaitsAnnuels && date.getMonth() === (o.moisForfait ?? 3)) extra += o.forfaitsAnnuels;
+      if (budget !== null && date.getMonth() === (o.moisForfait ?? 3)) extra += forfaitAnnee(Math.floor(m / 12));
       // Répartition de l'extra.
       // Avalanche : taux réel le plus élevé d'abord. Boule de neige : plus petit solde d'abord.
       // Hybride : d'abord le droit de remboursement anticipé des hypothèques encore disponible
@@ -1203,10 +1222,13 @@
       }
       const resteDesDettes = ds.some(d => d.s > 0.005);
       reserve = resteDesDettes ? extra : 0;
-      extraLibre = resteDesDettes ? 0 : extra;
+      // Argent libéré : tout le budget une fois les dettes payées ; aux paiements minimums, le paiement de chaque dette
+      // payée. libreAutre : la part qui revient au ou à la partenaire.
+      if (budget === null) { extraLibre = Math.max(0, minimumsDepart - minimumsPayes); libreAutre = Math.min(extraLibre, minimumsAutreLibres); }
+      else { extraLibre = resteDesDettes ? 0 : extra; libreAutre = budget > 0 ? minimumsAutre * Math.min(1, extraLibre / budget) : 0; }
       interetsTotaux += interetsMois;
       // reserve : argent mis de côté en attendant le prochain droit de remboursement anticipé (un actif).
-      mois.push({ date, soldes: ds.map(d => d.s), total: ds.reduce((a, d) => a + d.s, 0), extraLibre, reserve, interetsEtudes });
+      mois.push({ date, soldes: ds.map(d => d.s), total: ds.reduce((a, d) => a + d.s, 0), extraLibre, libreAutre, reserve, interetsEtudes });
       if (ds.every(d => d.s <= 0.005) && (o.continuerApres ? m >= (o.continuerApres - 1) : true)) break;
     }
     // Intérêts sur les prêts d'études par année civile (pour le crédit d'impôt).
@@ -1294,6 +1316,7 @@
     // Rendement mensuel de l'année a : constant, ou tiré d'une suite de rendements annuels (simulations).
     const rmDe = a => Math.pow(1 + (o.rendements ? o.rendements[a - 1] : o.rendement) / 100, 1 / 12) - 1;
     const rmSocDe = a => Math.pow(1 + (o.rendements ? o.rendements[a - 1] : o.rendement) / 100 * (1 - (o.societe && o.societe.impotPlacement != null ? o.societe.impotPlacement : 0.5)), 1 / 12) - 1;
+    const rmFixe = Math.pow(1 + (o.rendement || 0) / 100, 1 / 12) - 1;
     const voitures = o.voitures || [];
     let reer = o.reer.solde, celi = o.celi.solde, conj = o.actifsConjoint || 0, soc = o.societe ? o.societe.solde || 0 : 0;
     // CELIAPP : la cotisation de chaque année (plafonds annuel et à vie), versée par mois ; croissance à l'abri de l'impôt.
@@ -1320,11 +1343,14 @@
       if (a > 0) {
         const rm = rmDe(a), rmSoc = rmSocDe(a);
         for (let k = (a - 1) * 12; k < a * 12; k++) {
-          const libre = simulation.mois[k] ? simulation.mois[k].extraLibre : (simulation.mois.length ? simulation.mois[simulation.mois.length - 1].extraLibre : 0);
+          const sm = simulation.mois[k] || simulation.mois[simulation.mois.length - 1] || {}, autre = sm.libreAutre || 0, libre = (sm.extraLibre || 0) - autre;
           reer = reer * (1 + rm) + o.reer.cotisationAnnuelle / 12;
           // Sans remboursement accéléré (minimums seulement), le surplus du mois est épargné.
-          celi = celi * (1 + rm) + o.celi.cotisationAnnuelle / 12 + (libre || 0) + (o.ajoutMensuel ? Math.max(0, o.ajoutMensuel(a - 1)) : 0);
-          conj = conj * (1 + rm) + (o.epargneConjointe || 0) * Math.pow(1 + (o.hausseEpargneConjointe || 0) / 100, a - 1);
+          // Budget déficitaire : ce qui manque sort de l'épargne ; sous zéro, c'est un emprunt, au rendement du scénario.
+          celi = celi * (1 + (celi < 0 ? rmFixe : rm)) + o.celi.cotisationAnnuelle / 12 + libre + (o.ajoutMensuel ? Math.max(0, o.ajoutMensuel(a - 1)) : 0)
+            - (o.deficitMensuel ? Math.max(0, o.deficitMensuel(a - 1)) : 0);
+          // Paiements de dettes libérés : la part de votre partenaire va à son épargne.
+          conj = conj * (1 + rm) + (o.partenaire ? autre : 0) + (o.epargneConjointe || 0) * Math.pow(1 + (o.hausseEpargneConjointe || 0) / 100, a - 1);
           celiapp = celiapp * (1 + rm) + celiappAns[a - 1] / 12;
           for (const ob of objectifs) { if (k < ob.mois) ob.s += ob.mensuel; if (ob.depenser && k + 1 === ob.mois) ob.s = 0; }
           if (o.societe) soc = soc * (1 + rmSoc) + Math.max(0, o.societe.retenuAnnee(a - 1)) / 12;

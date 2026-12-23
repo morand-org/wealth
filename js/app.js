@@ -883,26 +883,33 @@ window.Verrou.quandOuvert(function () {
       cacheAnnee.set(cle, res);
       return res;
     };
-    const surplusAnnee = h => a => {
-      if (S.strategie.extraMode === "manuel") return S.strategie.extraManuel;
+    const manuel = S.strategie.extraMode === "manuel";
+    const surplusBudget = h => a => {
       const x = R.annee(h, a);
       return (x.travail + x.alloc + x.garde - x.epargne) / 12 - R.depMoi * Math.pow(1 + h.inflation / 100, a) - R.dettesMoi;
     };
+    const surplusAnnee = h => manuel ? () => S.strategie.extraManuel : surplusBudget(h);
     R.surplusAnnee = surplusAnnee(R.hyp);
 
     // Dettes : simulation prolongée jusqu'à l'horizon pour suivre l'argent libéré.
-    R.extra = Math.max(0, R.surplusAnnee(0));
-    const forfaits = S.strategie.reerSurDettes ? R.remboursementReer : 0;
+    /* Remboursement d'impôt du REER versé en avril : il est déjà dans le surplus (la cotisation baisse l'impôt de l'année).
+       Il passe donc du surplus de chaque mois au versement d'avril, sans s'y ajouter, et jamais plus que le surplus. Avec un
+       montant inscrit à la main, il s'ajoute à ce montant. */
+    const versementAvril = h => a => !S.strategie.reerSurDettes ? 0 : manuel ? R.remboursementReer
+      : Math.min(R.remboursementReer, Math.max(0, 12 * surplusBudget(h)(a)));
+    const extraMois = h => a => surplusAnnee(h)(a) - (manuel ? 0 : versementAvril(h)(a) / 12);
+    R.extra = Math.max(0, extraMois(R.hyp)(0));
+    R.versementAvril = versementAvril(R.hyp)(0);
     const ANNEES = [10, 20, 30].includes(+S.scenarios.horizon) ? +S.scenarios.horizon : 20;
     R.annees = ANNEES;
-    const opt = (h, m) => ({ debut: S.strategie.debut, methode: m, extraParAnnee: surplusAnnee(h), ecartTaux: h.ecartTaux,
-      forfaitsAnnuels: forfaits, moisForfait: 3, continuerApres: 12 * ANNEES, moisMax: 12 * Math.max(40, ANNEES) });
+    const opt = (h, m) => ({ debut: S.strategie.debut, methode: m, extraParAnnee: extraMois(h), ecartTaux: h.ecartTaux,
+      forfaitsAnnuels: versementAvril(h), moisForfait: 3, continuerApres: 12 * ANNEES, moisMax: 12 * Math.max(40, ANNEES) });
     R.sims = {};
     for (const m of METHODES) R.sims[m] = C.simulerDettes(S.dettes, opt(R.hyp, m));
     const methode = R.sims[S.strategie.methode] ? S.strategie.methode : "avalanche";
     R.methode = methode;
     R.sim = R.sims[methode];
-    R.simulerAvecAjout = ajout => C.simulerDettes(S.dettes, { ...opt(R.hyp, methode), extraParAnnee: a => surplusAnnee(R.hyp)(a) + ajout });
+    R.simulerAvecAjout = ajout => C.simulerDettes(S.dettes, { ...opt(R.hyp, methode), extraParAnnee: a => extraMois(R.hyp)(a) + ajout });
     R.detteTotale = S.dettes.reduce((a, d) => a + d.solde, 0);
 
     // Valeur nette : maison (sa valeur croît, l'hypothèque payée devient de l'équité), autos, placements.
@@ -917,7 +924,7 @@ window.Verrou.quandOuvert(function () {
       epargneConjointe: R.epargneConjointe, hausseEpargneConjointe: h.hausseRevenus, inflation: h.inflation,
       remplacementAutos: S.actifs.voiture.remplacementAns > 0 ? { ans: S.actifs.voiture.remplacementAns, prix: S.actifs.voiture.prixNeuf } : null,
       societe: R.societeActive ? { solde: S.societe.solde || 0, retenuAnnee: a => R.annee(h, a).retenu, impotPlacement: 0.5 } : null,
-      ajoutMensuel: m === "minimum" ? surplusAnnee(h) : null,
+      ajoutMensuel: m === "minimum" ? surplusAnnee(h) : null, deficitMensuel: a => -surplusBudget(h)(a), partenaire: R.couple,
       autresActifs: (S.actifs.autres || []).map(x => ({ valeur: +x.valeur || 0, croissance: +x.croissance || 0, part: x.partMoi ?? 100, partMenage: R.couple ? 100 : x.partMoi ?? 100 })),
       objectifs: R.objectifs.filter(o => o.dedie).map(o => ({ solde: o.solde, mensuel: o.mensuel, mois: o.mois, depenser: !!o.depenser })),
     }, sim);
@@ -957,10 +964,12 @@ window.Verrou.quandOuvert(function () {
     R.deflateur = a => S.scenarios.dollarsAujourdhui ? Math.pow(1 + R.hyp.inflation / 100, a) : 1;
     R.reee = C.projeterReee({ enfants: S.epargne.reee.enfants, cotisationAnnuelle: S.epargne.reee.cotisationAnnuelle }, R.hyp.rendement / 100);
 
-    // Société : le ménage a besoin de vous de quoi couvrir votre part.
-    R.besoinNet = Math.max(0, (R.depMoi + R.dettesMoi + R.extra + (enfants * S.epargne.reee.cotisationAnnuelle + S.epargne.celi.cotisationAnnuelle) / 12) * 12);
-    R.societe = C.comparerSociete({ revenu: R.brut, depensesPro: R.depensesPro, fraisSociete: S.societe.fraisSociete,
-      tauxSociete: S.societe.tauxSociete / 100, besoinNet: R.besoinNet });
+    // Société : ce que votre travail doit rapporter, après impôt, pour couvrir votre part (dépenses, dettes, épargne, REER
+    // compris, et prime d'assurance médicaments), moins les allocations et le crédit pour frais de garde. Mêmes frais de
+    // cabinet, mêmes déductions et mêmes crédits que l'impôt de la page.
+    R.besoinNet = Math.max(0, (R.depMoi + R.dettesMoi + Math.max(0, R.surplusAnnee(0)) + R.epargneMoi - R.allocMoi - R.gardeMoi) * 12 + R.primeMoi);
+    R.societe = C.comparerSociete({ ...baseMode, fraisSociete: S.societe.fraisSociete, tauxSociete: S.societe.tauxSociete / 100,
+      besoinNet: R.besoinNet, conjoint: R.couple && R.coupleFiscal ? salariee : null });
     return R;
   }
 
@@ -1163,7 +1172,7 @@ window.Verrou.quandOuvert(function () {
       tuileLien("impot", "Impôt et cotisations", $(R.impot.totalGlobal ?? R.impot.total), `Taux moyen ${pct(R.impot.tauxMoyen, 0)}${R.vueResidence ? ", retenu sur la paie" : ""}`),
       tuileLien("budget/dettes", "Solde des dettes", $(R.detteTotale), R.sim.libre ? `Sans dettes en ${moisAn(R.sim.libre)}` : "Jamais remboursées à ce rythme"),
       tuileLien("avenir", "Valeur nette", $(p[0].moi), sansDepenses ? "Entrez vos dépenses pour la projeter"
-        : `${dix.annee} : ${$(dix.moi / R.deflateur(dix.annee - p[0].annee))}, si tout le surplus est placé`),
+        : `${dix.annee} : ${$(dix.moi / R.deflateur(dix.annee - p[0].annee))}, ${R.surplusMoi < -0.5 ? "si le budget reste déficitaire" : "si tout le surplus est placé"}`),
     );
 
     // À faire : toute la liste dans le détail ; les deux plus importantes dans le résumé, en version courte
@@ -2861,7 +2870,7 @@ window.Verrou.quandOuvert(function () {
     const res = document.getElementById("de-resume"); res.textContent = "";
     if (S.strategie.methode === "minimum") res.textContent = sim.libre ? `En payant seulement les minimums, vos dettes sont remboursées en ${moisAn(sim.libre)}.` : "En payant seulement les minimums, la marge de crédit n'est jamais remboursée : ses paiements ne couvrent que les intérêts.";
     else {
-      res.append(document.createTextNode(`Avec ${$(R.extra)} de plus par mois${S.strategie.reerSurDettes && R.remboursementReer > 0 ? ` et ${$(R.remboursementReer)} chaque avril (REER)` : ""}, toutes les dettes sont remboursées en `));
+      res.append(document.createTextNode(`Avec ${$(R.extra)} de plus par mois${R.versementAvril > 0.5 ? ` et ${$(R.versementAvril)} chaque avril (REER)` : ""}, toutes les dettes sont remboursées en `));
       res.appendChild(el("strong", null, moisAn(sim.libre)));
       res.append(document.createTextNode(`, pour ${$(sim.interetsNetsTotaux)} d'intérêts au total, après les crédits d'impôt${sim.gainsAttente > 1 ? ` (moins ${$(sim.gainsAttente)} gagnés sur l'argent en attente d'un renouvellement)` : ""}.`));
     }
@@ -2993,7 +3002,7 @@ window.Verrou.quandOuvert(function () {
       c.appendChild(g);
       graphiqueLignes(g, null, [{ nom: "Valeur nette", couleur: SERIES[0], valeurs: p.map((y, i) => y.moi / R.deflateur(i)) }], p.map(y => String(y.annee)),
         { titre: "Valeur nette projetée", aire: true, hauteur: 170 });
-      c.appendChild(el("p", "aide", HYPOTHESE_PROJECTION));
+      c.appendChild(el("p", "aide", hypotheseProjection(R)));
     } else c.appendChild(el("p", "aide", "Entrez vos dépenses du mois (page Budget) : sans elles, tout le revenu net semblerait placé, et la projection serait trompeuse."));
     tuilesResume("pa-r-tuiles", [{ titre: "Placements", valeur: $(x.placements), sous: "REER, CELI, comptes" },
       R.locataire ? { titre: "Logement", valeur: "Locataire", sous: "Aucune maison" } : { titre: "Équité de la maison", valeur: $(x.equiteMoi), sous: "Votre part" },
@@ -3029,7 +3038,7 @@ window.Verrou.quandOuvert(function () {
         sansDepensesEntrees() ? "Entrez vos dépenses du mois (page Budget) : sans elles, la valeur nette n'est pas projetée."
           : i === 0 ? puce(`${p[10].annee} : ${$(val[10])} (${signe(val[10] - val[0])})`, val[10] >= val[0] ? "haut" : "bas", val[10] >= val[0]) : puce(`${signe(d)} par rapport à aujourd'hui`, d >= 0 ? "haut" : "bas", d >= 0),
         i === 0 || sansDepensesEntrees() ? null : `Entre ${$(bas[i])} et ${$(haut[i])} selon le scénario`,
-        sansDepensesEntrees() ? null : HYPOTHESE_PROJECTION,
+        sansDepensesEntrees() ? null : hypotheseProjection(R),
       ], i === 0 ? val[0] : undefined);
     };
     montrer(0);
@@ -4199,7 +4208,8 @@ window.Verrou.quandOuvert(function () {
   // Aucune dépense entrée (hors exemple) : le surplus serait tout le revenu net ; pas de projection ni d'indépendance.
   const sansDepensesEntrees = () => !S.meta.exemple && !categoriesBudget().some(categorieRemplie);
   // L'hypothèse de la projection, dite en une ligne sous la valeur nette projetée.
-  const HYPOTHESE_PROJECTION = "Projection : tout le surplus est placé, une fois les dettes payées.";
+  const hypotheseProjection = R => (R.surplusMoi < -0.5 ? "Projection : ce qui manque chaque mois est retiré de l'épargne, puis emprunté."
+    : "Projection : tout le surplus est placé, une fois les dettes payées.") + " Rendement compté sans impôt, même au-delà des droits CELI.";
   const ancienParcours = nom => (((S.meta.parcours || {})[nom]) || []).length > 0;
 
   // Carte « Votre portrait » de l'aperçu : ce qui est rempli, et la suite proposée.

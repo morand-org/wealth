@@ -401,6 +401,43 @@ C.utiliserAnnee(2026);
 verifier("2027 : à revenu égal, un peu moins d'impôt (paliers indexés) ; un calcul ponctuel en 2026 revient ensuite à 2027",
   impot27 < impot26 && impot26 - impot27 < 2000 && verif27 === 2026, { impot26, impot27 });
 
+/* 24 b. Montants officiels de 2027, consultés le 23 décembre 2026 : RRQ (Retraite Québec), RQAP (Revenu Québec),
+   seuils de l'Allocation famille (ministère des Finances du Québec). */
+verifier("2027 : RRQ 76 700 $ et 87 400 $, RQAP 106 000 $, Allocation famille 62 169 $ et 45 328 $", P7.rrq.mga === 76700 && P7.rrq.mgs === 87400 && P7.rrq.exemption === 3500
+  && P7.rqap.max === 106000 && P7.allocationFamille.seuilCouple === 62169 && P7.allocationFamille.seuilMono === 45328 && C.P2026.rrq.mga === 74600 && C.P2026.rqap.max === 103000);
+const rrqMax27 = C.avecAnnee(2027, () => C.impotSalarie({ salaire: 150000 }));
+verifier("2027 : cotisations maximales d'un salarié : RRQ 5 039,60 $ (6,3 % de 73 200 $, et 4 % de 10 700 $), RQAP 455,80 $",
+  proche(rrqMax27.rrq, 73200 * 0.063 + 10700 * 0.04, 0.01) && proche(rrqMax27.rqap, 455.80, 0.01), { rrq: rrqMax27.rrq, rqap: rrqMax27.rqap });
+
+/* 24 c. FSS d'un salarié : rien sur le salaire, 1 % sur ses autres revenus au-delà du seuil. */
+const salSeul = C.impotSalarie({ salaire: 90000 }), salAutres = C.impotSalarie({ salaire: 90000, autresRevenus: 30000 });
+verifier("FSS : un salarié avec 30 000 $ d'autres revenus paie 115 $ ; rien sur son salaire", salSeul.fss === 0 && proche(salAutres.fss, 115, 1e-9)
+  && proche(salAutres.total, salAutres.fed + salAutres.qc + salAutres.rrq + salAutres.rqap + salAutres.ae + 115, 0.01), salAutres.fss);
+
+/* 24 d. Société : le côté « particulier » est l'impôt du plan (frais, REER, garde, transferts du couple), et le même
+   REER baisse l'impôt des deux côtés. */
+const optSoc = { revenu: 250000, depensesPro: 45000, reer: 15000, autresImposables: 3000, interetsEtudes: 500 };
+const partSoc = C.impotParticulier(optSoc), avecSoc = C.comparerSociete({ ...optSoc, fraisSociete: 4000, tauxSociete: 0.205, besoinNet: 80000 });
+verifier("société : même impôt et même net que le particulier du plan", proche(avecSoc.particulier.impot, partSoc.total, 0.01) && proche(avecSoc.particulier.net, partSoc.net - 45000, 0.01));
+const verifSoc = C.impotSociete({ ...optSoc, fraisSociete: 4000, tauxSociete: 0.205, retrait: "fixe", retraitFixe: avecSoc.societe.dividendes });
+verifier("société : les dividendes versés donnent le besoin net, avec les mêmes déductions", proche(verifSoc.net, 80000, 0.5) && proche(avecSoc.societe.impotPerso, verifSoc.total, 0.01), verifSoc.net);
+
+/* 24 e. Projection : part du ou de la partenaire dans les dettes payées, budget déficitaire, minimums libérés, versement
+   d'avril qui change d'une année à l'autre. */
+const dette50 = [{ id: "a", nom: "Prêt", type: "pret", solde: 12000, taux: 0, paiement: 1000, paiementMoi: 50 }];
+const vnTest = { annees: 2, anneeDepart: 2026, rendement: 0, reer: { solde: 0, cotisationAnnuelle: 0 }, celi: { solde: 0, cotisationAnnuelle: 0 }, dettes: dette50,
+  maison: { valeur: 0, part: 0, croissance: 0 }, voitures: [] };
+const simDe = methode => C.simulerDettes(dette50, { debut: "2026-01", methode, extraMensuel: 0, continuerApres: 24, moisMax: 48 });
+const finVN = (o, methode = "avalanche") => C.projeterValeurNette({ ...vnTest, ...o }, simDe(methode)).pop();
+const vCouple = finVN({ partenaire: true });
+verifier("projection : une dette payée à 50 % libère 500 $ par mois pour chacun, pas 1 000 $ pour vous", proche(vCouple.placements, 6000, 1) && proche(vCouple.conjointe, 6000, 1), { moi: vCouple.placements, conj: vCouple.conjointe });
+const vMin = finVN({ partenaire: true }, "minimum");
+verifier("projection : aux paiements minimums, une dette payée libère aussi son paiement", proche(vMin.placements, 6000, 1) && proche(vMin.conjointe, 6000, 1), { moi: vMin.placements, conj: vMin.conjointe });
+const vDeficit = finVN({ partenaire: true, deficitMensuel: () => 1000 });
+verifier("projection : un déficit de 1 000 $ par mois baisse la valeur nette de 24 000 $ en 2 ans", proche(vCouple.placements - vDeficit.placements, 24000, 1), vDeficit.placements);
+const avrilDe = f => C.simulerDettes([{ id: "a", nom: "Prêt", type: "pret", solde: 50000, taux: 0, paiement: 100 }], { debut: "2026-01", methode: "avalanche", extraMensuel: 0, forfaitsAnnuels: f, moisForfait: 3, moisMax: 24 }).mois[23].total;
+verifier("dettes : le versement d'avril peut changer chaque année", proche(avrilDe(5000) - avrilDe(a => a === 0 ? 5000 : 2000), -3000, 1), [avrilDe(5000), avrilDe(a => a === 0 ? 5000 : 2000)]);
+
 /* 27. Règles de la RAMQ de l'audit B : transfert (lettre d'entente no 304), compensation par jour civil, supervision,
    après-midi, DMÉ. */
 const transf = typeTransfert => C.revenuGmfu({ ...rev, milieu: "clinique", lieuTarifs: "cabinet", ...C.montantsLieu("cabinet", 1), annee: "premiere", enseignement: 0, residents: 0,

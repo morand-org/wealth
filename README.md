@@ -478,8 +478,15 @@ dossier racine.
   du Canada, taux de 2027, consulté le 31 octobre 2026). Prime d'assurance
   médicaments : 789 $ au plus par adulte (tarif du 1er juillet 2026 ; celui de
   juillet 2027 n'est pas publié) ; en 2026, 777,50 $ (six mois à 766 $, six mois
-  à 789 $ ; RAMQ, tarifs en vigueur, consulté le 31 octobre 2026). RRQ, RQAP et
-  Allocation canadienne pour enfants : ceux de 2026, en attendant. La page Impôt et le rapport l'indiquent
+  à 789 $ ; RAMQ, tarifs en vigueur, consulté le 31 octobre 2026). RRQ 2027 :
+  maximums de 76 700 $ et de 87 400 $, taux inchangés (Retraite Québec,
+  https://www.retraitequebec.gouv.qc.ca/en/benefits-amounts-key-data). RQAP 2027 :
+  106 000 $, 0,430 % pour un employé (Revenu Québec, principaux changements pour 2027,
+  https://www.revenuquebec.ca/fr/entreprises/retenues-a-la-source-et-cotisations-de-lemployeur/employeur-principaux-changements-2027/) ;
+  taux du travailleur autonome non trouvé, celui de 2026 (0,764 %) est gardé.
+  Allocation famille 2027 : seuils de 62 169 $ et de 45 328 $ (ministère des Finances du Québec,
+  https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTFR_RegimeImpot2027.pdf).
+  Montants consultés le 23 décembre 2026. Allocation canadienne pour enfants : celle de 2026, en attendant juillet. La page Impôt et le rapport l'indiquent
   (« Montants 2027 provisoires ») ; la vérification officielle reste faite
   avec 2026, l'année de l'outil du ministère des Finances.
 - Résidence : Entente relative aux conditions de travail des médecins
