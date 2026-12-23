@@ -1287,6 +1287,37 @@ async function deuxOffres(b, base) {
   await ctx.close();
 }
 
+/* 34 b. Comparateurs : frais de cabinet seulement au tarif du cabinet, même offre dans chaque milieu, société au même impôt que
+   la page, remboursement du REER compté une fois, mois sans dépenses notées, plans et méthodes en dollars d'aujourd'hui. */
+async function comparateurs(b, base) {
+  const { ctx, p, erreurs } = await ouvrir(b, base, { page: "comparer/offres" });
+  const lire = () => p.evaluate(() => { const R = window.Wealthnord.resultats(), r = window.Wealthnord.etat().revenu;
+    const o = R.offre({ milieu: r.milieu, mode: R.mode, demiJournees: r.demiJournees, patientsParDJ: r.patientsParDJ, semaines: r.semaines, heuresParDJ: r.heuresParDJ, fraisCabinetPct: r.fraisCabinetPct, activites: true });
+    return { frais: R.rev.acte.fraisCabinet, offre: [o.brutF, o.net, o.heure], plan: [R.bruts[R.mode], R.nets[R.mode], R.parHeure[R.mode]] }; });
+  const pareil = x => x.offre.every((v, i) => Math.abs(v - x.plan[i]) < 1);
+  const cas = {};
+  for (const [milieu, lieu, attendu] of [["clinique", "auto", true], ["gmfu", "auto", false], ["clsc", "auto", false], ["gmfu", "cabinet", true]]) {
+    await remplacer(p, { "revenu.milieu": milieu, "revenu.lieuTarifs": lieu, "revenu.modeBudget": "acte", "revenu.fraisCabinetPct": 30, "revenu.fraisCabinetMois": 500 });
+    const x = await lire(); cas[`${milieu} ${lieu}`] = { frais: x.frais, ok: (x.frais > 0) === attendu && pareil(x) };
+  }
+  verifier("comparateurs : frais de cabinet au tarif du cabinet seulement ; la même offre que le plan donne le même résultat partout", Object.values(cas).every(c => c.ok), cas);
+  await remplacer(p, { "revenu.milieu": "clinique", "revenu.lieuTarifs": "auto", "revenu.fraisCabinetMois": 0, "epargne.reer.cotisationAnnuelle": 15000, "strategie.reerSurDettes": true, "strategie.extraMode": "auto" });
+  const fin = await p.evaluate(() => { const R = window.Wealthnord.resultats();
+    return { soc: R.societe.particulier, impot: R.impot.total, net: R.nets[R.mode], an: R.extra * 12 + R.versementAvril, surplus: R.surplusMoi * 12, avril: R.versementAvril }; });
+  verifier("comparateurs : société, le côté particulier est l'impôt et le net de la page", Math.abs(fin.soc.impot - fin.impot) < 1 && Math.abs(fin.soc.net - fin.net) < 1, fin);
+  verifier("comparateurs : le remboursement du REER versé en avril est retiré du surplus de chaque mois, compté une seule fois", fin.avril > 1000 && Math.abs(fin.an - fin.surplus) < 1, fin);
+  await remplacer(p, { "bilans": [{ id: "m1", mois: "2026-10", recu: 9000, depense: null, note: "" }], "scenarios.dollarsAujourdhui": true });
+  await allerA(p, "budget/mois");
+  const mois = await p.evaluate(() => document.getElementById("bu-bilan").textContent);
+  verifier("bilan du mois : sans dépenses notées, pas de « 0 $ dépensé »", mois.includes("vous avez reçu") && mois.includes("dépenses non notées") && !mois.includes("vous avez dépensé"), mois.slice(0, 200));
+  await allerA(p, "budget/dettes");
+  const vn = await p.evaluate(() => { const R = window.Wealthnord.resultats(), t = document.getElementById("de-methodes").textContent.replace(/\s/g, " "), n = R.vnMethodes[R.methode].moi;
+    const f = v => new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 0 }).format(Math.round(v)).replace(/\s/g, " "); return { reel: t.includes(f(n / R.deflateur(R.annees))), nominal: t.includes(f(n)) }; });
+  verifier("méthodes de remboursement : valeur nette en dollars d'aujourd'hui, si c'est le choix de la page", vn.reel && !vn.nominal, vn);
+  verifier("comparateurs : aucune erreur", erreurs.length === 0, erreurs);
+  await ctx.close();
+}
+
 /* 35. Démarrage en deux questions : la pratique, puis la semaine ; puis vos trois modes. Le portrait
    complet reste à faire (carte de l'aperçu), et le retour ramène à l'accueil. */
 async function demarrageRapide(b, base) {
@@ -2051,7 +2082,7 @@ async function ciblesTactiles(b, base) {
   const srv = await serveur(), base = `http://127.0.0.1:${srv.address().port}${PREFIXE}`;
   const b = await chromium.launch();
   try {
-    for (const scenario of [exemple, brochure, alertes, sauvegarde, robustesse, injection, rapport, nouvelleVersion, budget, logo, sousOnglets, repartition, verrou, verrouDelai, verrouOnglets, sommaireComptable, monteCarlo, apercuCoherent, assistantVide, assistantMode, rendementProfil, lexiqueRamq, fraisGardeMenage, acomptesCeliapp, finitions, enteteEtChamps, transfert, residence, resumeDetail, tempsQuiPasse, planCalendrier, comparerActes, outilsAvances, etSi, deuxOffres, demarrageRapide, demarrageGmfu, assistantEstimations, assistantPrecisions, texteLargeur, importSur, saisieSolide, accessibiliteLot8, prochainPaiement, superviseurAB, supervisionPlan, reerDroits, premiereAnneeApres, hypotheseProjection, loi2, repertoireActes, revenuEtImpot, ciblesTactiles]) {
+    for (const scenario of [exemple, brochure, alertes, sauvegarde, robustesse, injection, rapport, nouvelleVersion, budget, logo, sousOnglets, repartition, verrou, verrouDelai, verrouOnglets, sommaireComptable, monteCarlo, apercuCoherent, assistantVide, assistantMode, rendementProfil, lexiqueRamq, fraisGardeMenage, acomptesCeliapp, finitions, enteteEtChamps, transfert, residence, resumeDetail, tempsQuiPasse, planCalendrier, comparerActes, outilsAvances, etSi, deuxOffres, comparateurs, demarrageRapide, demarrageGmfu, assistantEstimations, assistantPrecisions, texteLargeur, importSur, saisieSolide, accessibiliteLot8, prochainPaiement, superviseurAB, supervisionPlan, reerDroits, premiereAnneeApres, hypotheseProjection, loi2, repertoireActes, revenuEtImpot, ciblesTactiles]) {
       if (process.env.SCENARIOS && !process.env.SCENARIOS.split(",").includes(scenario.name)) continue;
       try { await scenario(b, base); } catch (e) { verifier(`${scenario.name} : déroulement`, false, String(e).split("\n")[0]); }
     }

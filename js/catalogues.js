@@ -388,7 +388,7 @@
         h: "Suppléments au volume, par patient au-delà de 500 inscrits et de 200 vulnérables (EP 40, par. 15.01, 15.03 et 15.05). Le forfait de 7 500 $ ou de 15 000 $ n'en dépend pas." },
       { p: "revenu.inscriptionsEnDouble", l: "Inscriptions comptées en double pour le forfait de volume", u: "pat.", si: "details",
         h: "Pour le seul forfait de 7 500 $ (750 inscrits) ou de 15 000 $ (1 000) : patients A, B et C du guichet et de la lettre d'entente no 321 des douze derniers mois ; vulnérables inscrits dans les douze mois après une attribution du guichet ; dès 500 inscrits, les vulnérables au-delà de 40 % des inscriptions (EP 40, par. 4.16). 0 si vous ne savez pas." },
-      { g: "Frais de cabinet", si: "!revenu.milieu=gmfu,details" },
+      { g: "Frais de cabinet", si: "revenu.milieu=clinique,revenu.lieuTarifs=cabinet&details" },
       { p: "revenu.fraisCabinetPct", l: "Part de la facturation remise à la clinique", u: "%", s: 0.5, h: "À l'acte : loyer, personnel, équipement, DMÉ. Souvent de 25 à 35 % en clinique privée." },
       { p: "revenu.fraisCabinetMois", l: "Frais fixes : loyer et autres", u: "$/mois", s: 50, si: "details" },
       { p: "revenu.compensationMode", l: "Compensation des frais de cabinet par la RAMQ", t: "select", o: [["auto", "Calculée selon l'EP 40"], ["manuel", "Montant que j'inscris"]], si: "details",

@@ -506,8 +506,13 @@ window.Verrou.quandOuvert(function () {
     R.autresNonPro = S.revenu.lignes.filter(l => !estPro(l)).reduce((t, l) => t + annuelLigne(l), 0);
     // Enseignement et supervision d'apprenants : en GMF-U seulement.
     const autresRev = (S.revenu.autresRevenus || 0) + R.autresPro;
-    const entree = (x = {}) => R.milieu === "gmfu" ? { ...S.revenu, autresRevenus: autresRev, ...x }
-      : { ...S.revenu, autresRevenus: autresRev, enseignement: 0, residents: 0, externes: 0, patientsPendantSupervision: 0, ...x };
+    // Frais de cabinet : en clinique, ou en GMF-U et en CLSC au tarif du cabinet. En établissement, un pourcentage resté
+    // d'un autre milieu (son champ est masqué) ne compte pas.
+    const avecFrais = R.milieu === "clinique" || C.lieuTarifs(S.revenu) === "cabinet";
+    R.fraisPct = avecFrais ? S.revenu.fraisCabinetPct || 0 : 0; R.fraisMois = avecFrais ? S.revenu.fraisCabinetMois || 0 : 0;
+    const frais = { fraisCabinetPct: R.fraisPct, fraisCabinetMois: R.fraisMois };
+    const entree = (x = {}) => R.milieu === "gmfu" ? { ...S.revenu, ...frais, autresRevenus: autresRev, ...x }
+      : { ...S.revenu, ...frais, autresRevenus: autresRev, enseignement: 0, residents: 0, externes: 0, patientsPendantSupervision: 0, ...x };
     const revenuDe = x => C.revenuGmfu(entree(x));
     R.rev = revenuDe();
     // Supervision au mixte, sur l'année : l'intervention ou les visites des apprenants, avec tout le reste du plan.
@@ -620,8 +625,8 @@ window.Verrou.quandOuvert(function () {
     // facturation de la clinique seulement (sans activités ni autres revenus) ; f : facteur des
     // années futures, appliqué aussi aux activités et aux autres revenus.
     const fraisCabinet = (total, md, f = 1) => md === "acte" || S.revenu.fraisCabinetTousModes
-      ? Math.max(0, Math.max(0, total - (R.rev.activites + R.rev.polyvalence + R.rev.acte.compensation + R.rev.acte.autres) * f) * (S.revenu.fraisCabinetPct || 0) / 100
-        + (S.revenu.fraisCabinetMois || 0) * 12) : 0;
+      ? Math.max(0, Math.max(0, total - (R.rev.activites + R.rev.polyvalence + R.rev.acte.compensation + R.rev.acte.autres) * f) * R.fraisPct / 100
+        + R.fraisMois * 12) : 0;
     const depensesMode = md => R.depensesPro + R.rev[md].fraisCabinet;
     // Frais de garde : garderie ou CPE, camps de jour et gardiennage du budget (tout le ménage, par année).
     // Une place subventionnée : sa contribution réduite ne compte pas pour le crédit du Québec.
@@ -696,9 +701,11 @@ window.Verrou.quandOuvert(function () {
     // Une autre offre de pratique : son milieu (colonne de tarifs et montants de son lieu), son mode et sa semaine ;
     // la clientèle, les tarifs modifiés du même lieu, le ménage et les déductions restent ceux du plan.
     R.offre = o => {
-      const milieu = MILIEUX[o.milieu] ? o.milieu : "clinique", lieuPlan = C.lieuTarifs(S.revenu), lieu = milieu === "clinique" ? "cabinet" : "etablissement";
-      const x = { ...S.revenu, autresRevenus: autresRev, milieu, lieuTarifs: "auto", demiJournees: +o.demiJournees || 0, patientsParDJ: +o.patientsParDJ || 0,
-        semaines: +o.semaines || 0, heuresParDJ: +o.heuresParDJ || S.revenu.heuresParDJ, fraisCabinetPct: milieu === "clinique" ? +o.fraisCabinetPct || 0 : 0,
+      const milieu = MILIEUX[o.milieu] ? o.milieu : "clinique", lieuPlan = C.lieuTarifs(S.revenu), meme = milieu === R.milieu;
+      const lieu = meme ? lieuPlan : milieu === "clinique" ? "cabinet" : "etablissement";
+      // Même milieu que le plan : même lieu de tarifs, mêmes frais fixes. Autre milieu : aucuns frais du plan.
+      const x = { ...S.revenu, autresRevenus: autresRev, milieu, lieuTarifs: meme ? S.revenu.lieuTarifs : "auto", fraisCabinetMois: meme ? R.fraisMois : 0, demiJournees: +o.demiJournees || 0, patientsParDJ: +o.patientsParDJ || 0,
+        semaines: +o.semaines || 0, heuresParDJ: +o.heuresParDJ || S.revenu.heuresParDJ, fraisCabinetPct: milieu === "clinique" ? +o.fraisCabinetPct || 0 : meme ? R.fraisPct : 0,
         activites: o.activites === false ? [] : S.revenu.activites };
       if (lieu !== lieuPlan) Object.assign(x, { tarifs: clone(C.TARIFS_LIEU[lieu]) }, C.montantsLieu(lieu, S.revenu.listeEnseignement));
       if (milieu !== "gmfu") Object.assign(x, { enseignement: 0, residents: 0, externes: 0, patientsPendantSupervision: 0 });
@@ -1669,7 +1676,7 @@ window.Verrou.quandOuvert(function () {
       { cls: "sous", cellules: ["Intervention de supervision, 15 min · 42096 à 42098", "—", $2(sup15)] },
     ]);
     tableauHeure(actes, D, maj);
-    document.getElementById("rv-actes-note").textContent = `À l'acte : avant les frais de cabinet${o.lieu === "cabinet" && r.fraisCabinetPct > 0 ? ` (${nb(r.fraisCabinetPct, 1)} % dans votre plan)` : ""}. `
+    document.getElementById("rv-actes-note").textContent = `À l'acte : avant les frais de cabinet${o.lieu === "cabinet" && R.fraisPct > 0 ? ` (${nb(R.fraisPct, 1)} % dans votre plan)` : ""}. `
       + `Au mixte : ${$2(D.forfaitHoraireMixte * maj)} l'heure, plus ${nb(D.pctMixte, 2)} % du tarif de chaque acte. Au taux horaire : ${$2(D.tarifHoraire * maj)} l'heure, plus le forfait de responsabilité ou le supplément de l'examen. `
       + "Les durées sont les vôtres : changez-les dans le tableau. Taux horaire et mixte : en CLSC et en GMF-U.";
 
@@ -1679,7 +1686,7 @@ window.Verrou.quandOuvert(function () {
     document.getElementById("rv-dj-intro").textContent = `Les actes d'une demi-journée de ${nb(+r.heuresParDJ || 0, 2)} h${plan ? ", répartis selon votre plan" : ""} : changez-les pour comparer les trois modes.`;
     champsRapides("rv-dj-champs", [...actes.map(a => ({ k: a.cle, l: a.nom, u: "actes", s: 1 })), ...C.CNESST.slice(0, 5).map(f => ({ k: f.code, l: `CNESST : ${f.nom.toLowerCase()}`, u: "form.", s: 1 }))],
       d => +(nDJ || {})[d.k] || 0);
-    const fraisAppliques = o.lieu === "cabinet" ? +r.fraisCabinetPct || 0 : 0;
+    const fraisAppliques = o.lieu === "cabinet" ? R.fraisPct : 0;
     const dj = C.demiJourneeActes({ ...o, heuresParDJ: r.heuresParDJ, nombres: nDJ, fraisCabinetPct: fraisAppliques, fraisTousModes: !!r.fraisCabinetTousModes });
     const modes = ["horaire", "mixte", "acte"], meilleur = modes.reduce((a, m) => dj[m].net > dj[a].net ? m : a, "horaire");
     const ligneMode = (m, titre, sous) => ({ titre, sous: sous + (dj[m].net < dj[m].brut - 0.005 ? ` ; ${$2(dj[m].brut)} avant ${nb(fraisAppliques, 1)} % de frais de cabinet` : ""), valeur: $2(dj[m].net), cls: m === meilleur ? "choisi" : null });
@@ -1705,7 +1712,7 @@ window.Verrou.quandOuvert(function () {
     carte.hidden = !montrer;
     if (!montrer) { carte.textContent = ""; return; }
     const r = S.revenu, g = R.rev, pat = Math.max(0, +r.patientsParDJ || 0), dj = g.demiJourneeClinique;
-    const fraisPct = +r.fraisCabinetPct || 0, fraisMois = +r.fraisCabinetMois || 0;
+    const fraisPct = R.fraisPct, fraisMois = R.fraisMois;
     let aide = "Une demi-journée de clinique, selon vos tarifs. Le forfait de responsabilité du taux horaire est compris. Les forfaits d'inscription, de volume et de GMF sont les mêmes dans les trois modes : ils ne changent pas ces seuils.";
     if (fraisPct > 0 || fraisMois > 0) {
       const nFrais = des(g.seuilActeMixteApresFrais);
@@ -2668,7 +2675,7 @@ window.Verrou.quandOuvert(function () {
       ? `Environ ${$(s.reportAnnuel)} d'impôt reporté cette année` : "Aucun avantage cette année";
     z.appendChild(el("p", "resume", s.reportAnnuel > 0
       ? `Avec une société, vous paieriez environ ${$(s.reportAnnuel)} de moins cette année, après ${$(S.societe.fraisSociete)} de frais. C'est un report : les ${$(s.societe.retenu)} laissés dans la société seront imposés quand vous les retirerez.`
-      : `Une société ne réduirait pas votre impôt cette année : presque tout votre revenu sert au ménage et aux dettes, et les frais (${$(S.societe.fraisSociete)}) dépassent le report possible.`));
+      : `Une société ne réduirait pas votre impôt cette année : presque tout votre revenu sert au ménage et aux dettes, et les frais (${$(S.societe.fraisSociete)}) dépassent le report possible.${s.societe.suffisant ? "" : ` En dividendes, il manquerait ${$(R.besoinNet - s.societe.netPerso)} par année pour couvrir ce besoin.`}`));
     tableauSimple(z, ["", "Particulier", "Société"], [
       { cellules: ["Besoin net (votre part, dettes et épargne)", $(R.besoinNet), $(R.besoinNet)] },
       { cellules: ["Impôt de la société", "—", $(s.societe.impotSociete)] },
@@ -2885,16 +2892,16 @@ window.Verrou.quandOuvert(function () {
         valeur: x.fin ? moisAn(x.fin) : "jamais", valeurSous: `${$(x.interetsNets)} d'intérêts nets` };
     }));
     // Choisir la méthode : chaque rangée se touche ; la recommandée maximise la valeur nette à l'horizon.
-    const fin = R.vnMethodes[R.recommandee].annee;
+    const fin = R.vnMethodes[R.recommandee].annee, def = R.deflateur(R.annees);
     rangees("de-methodes", METHODES.map(k => {
       const s = R.sims[k], choisi = k === R.methode;
       return { titre: NOMS_METHODES[k] + (k === R.recommandee ? " · recommandée" : ""), ico: choisi ? "ok" : " ", cls: choisi ? "choisi" : null,
         sous: s.libre ? `Sans dettes en ${moisAn(s.libre)} · coût net ${$(s.coutNet)}` : "La marge n'est jamais remboursée",
-        valeur: $(R.vnMethodes[k].moi), valeurSous: `valeur nette en ${fin}`,
+        valeur: $(R.vnMethodes[k].moi / def), valeurSous: `valeur nette en ${fin}`,
         action: choisi ? null : () => changer("strategie.methode", k) };
     }));
     const plafond = nb(Math.max(0, ...S.dettes.filter(d => d.type === "hypotheque").map(d => d.privilege || 0)), 0);
-    const ecartRec = R.vnMethodes[R.recommandee].moi - R.vnMethodes.avalanche.moi;
+    const ecartRec = (R.vnMethodes[R.recommandee].moi - R.vnMethodes.avalanche.moi) / def;
     const placer = R.vnMethodes.minimum.moi > R.vnMethodes[R.recommandee].moi;
     document.getElementById("de-methodes-note").textContent =
       (R.recommandee === "hybride"
@@ -3318,14 +3325,16 @@ window.Verrou.quandOuvert(function () {
     const l = (S.bilans || []).filter(b => b.recu != null || b.depense != null).slice(-6).reverse(), passe = moisPasse();
     if (!l.length) z.appendChild(el("p", "aide", "Une fois par mois, deux minutes : ce que vous avez reçu et dépensé, d'après votre relevé. Vous verrez si votre budget tient la route."));
     else {
+      // Un mois où seul le revenu reçu est noté : pas de dépenses à comparer (ni « 0 $ dépensé »).
       const d = l[0], ecart = (d.depense ?? 0) - R.depMoi;
       const res = el("p", "resume");
-      res.append(document.createTextNode(`En ${nomMois(d.mois)}, vous avez dépensé `), el("strong", null, $(d.depense ?? 0)),
+      if (d.depense == null) res.append(document.createTextNode(`En ${nomMois(d.mois)}, vous avez reçu `), el("strong", null, $(d.recu)), document.createTextNode(` (prévu ${$(R.netMoi)}). Dépenses : pas encore notées.`));
+      else res.append(document.createTextNode(`En ${nomMois(d.mois)}, vous avez dépensé `), el("strong", null, $(d.depense ?? 0)),
         document.createTextNode(`, soit ${$(Math.abs(ecart))} ${ecart > 0 ? "de plus" : "de moins"} que prévu.${d.recu != null ? ` Reçu : ${$(d.recu)} (prévu ${$(R.netMoi)}).` : ""}`));
       z.appendChild(res);
       z.appendChild(rangees(el("div"), l.map(b => { const e = (b.depense ?? 0) - R.depMoi;
-        return { titre: nomMois(b.mois)[0].toUpperCase() + nomMois(b.mois).slice(1), sous: [b.recu != null ? `Reçu ${$(b.recu)}` : "", b.note || ""].filter(Boolean).join(" · ") || null, valeur: $(b.depense ?? 0),
-          valeurSous: `${signe(e)} sur le budget`, action: () => feuilleBilan(b.mois) }; })));
+        return { titre: nomMois(b.mois)[0].toUpperCase() + nomMois(b.mois).slice(1), sous: [b.recu != null ? `Reçu ${$(b.recu)}` : "", b.note || ""].filter(Boolean).join(" · ") || null, valeur: b.depense == null ? "—" : $(b.depense),
+          valeurSous: b.depense == null ? "dépenses non notées" : `${signe(e)} sur le budget`, action: () => feuilleBilan(b.mois) }; })));
     }
     const rep = reportParCategorie();
     if (rep.length) {
@@ -3673,21 +3682,22 @@ window.Verrou.quandOuvert(function () {
     const n = Math.min(Rp.projection.length, Rb.projection.length);
     const leg = el("div", "legende"), g = el("div", "graphique"); z.append(leg, g);
     graphiqueLignes(g, leg, [
-      { nom: "Votre plan", couleur: SERIES[0], valeurs: Rp.projection.slice(0, n).map(x => x.moi) },
-      { nom: plan.nom, couleur: SERIES[3], valeurs: Rb.projection.slice(0, n).map(x => x.moi) },
+      { nom: "Votre plan", couleur: SERIES[0], valeurs: Rp.projection.slice(0, n).map((x, a) => x.moi / Rp.deflateur(a)) },
+      { nom: plan.nom, couleur: SERIES[3], valeurs: Rb.projection.slice(0, n).map((x, a) => x.moi / Rb.deflateur(a)) },
     ], Rp.projection.slice(0, n).map(x => String(x.annee)), { titre: "Valeur nette : votre plan et " + plan.nom, hauteur: 200 });
     const dix = Math.min(10, n - 1), fin = n - 1;
     const t = el("table", "tableau"); const td = el("div", "tableau-defile"); td.appendChild(t); z.appendChild(td);
     // Sur téléphone, montants abrégés (k$, M$) pour que les quatre colonnes tiennent.
     const court = (z.clientWidth || 600) < 520, m$ = v => !court ? $(v) : Math.abs(v) >= 1e6 ? nb(v / 1e6, 2) + " M$" : Math.abs(v) >= 1e4 ? nb(v / 1000, 0) + " k$" : $(v);
     const ecart = (a, b) => { const d = b - a; return Math.abs(d) < 0.5 ? "=" : (d > 0 ? "+" : "−") + m$(Math.abs(d)); };
+    const vn = (r, a) => r.projection[a].moi / r.deflateur(a);   // dollars d'aujourd'hui, si c'est le choix de la page
     const libre = r => r.sim.libre ? (court ? r.sim.libre.toLocaleDateString("fr-CA", { month: "short", year: "numeric" }) : moisAn(r.sim.libre)) : "jamais";
     lignes(t, ["", "Votre plan", plan.nom, "Écart"], [
       { cellules: ["Net par mois", m$(Rp.netMoi), m$(Rb.netMoi), ecart(Rp.netMoi, Rb.netMoi)] },
       { cellules: ["Surplus par mois", m$(Rp.surplusMoi), m$(Rb.surplusMoi), ecart(Rp.surplusMoi, Rb.surplusMoi)] },
       { cellules: ["Sans dettes", libre(Rp), libre(Rb), ""] },
-      { cellules: [`Valeur nette ${Rp.projection[dix].annee}`, m$(Rp.projection[dix].moi), m$(Rb.projection[dix].moi), ecart(Rp.projection[dix].moi, Rb.projection[dix].moi)] },
-      { cls: "total", cellules: [`Valeur nette ${Rp.projection[fin].annee}`, m$(Rp.projection[fin].moi), m$(Rb.projection[fin].moi), ecart(Rp.projection[fin].moi, Rb.projection[fin].moi)] },
+      { cellules: [`Valeur nette ${Rp.projection[dix].annee}`, m$(vn(Rp, dix)), m$(vn(Rb, dix)), ecart(vn(Rp, dix), vn(Rb, dix))] },
+      { cls: "total", cellules: [`Valeur nette ${Rp.projection[fin].annee}`, m$(vn(Rp, fin)), m$(vn(Rb, fin)), ecart(vn(Rp, fin), vn(Rb, fin))] },
     ]);
     const ch = changementsPlan(planActif === null ? r : principal, plan.donnees);
     const liste = el("ul", "plan-changements");
@@ -4135,8 +4145,9 @@ window.Verrou.quandOuvert(function () {
       o.push({ titre: "REEE", sous: "Subventions de 30 % jusqu'à 2 500 $ par enfant par année ; retraits imposés au nom de l'étudiant", v: 1300 * f });
     S.dettes.forEach(d => {
       if (!(d.solde > 0) || !(d.taux > 0)) return;
-      const eff = d.taux / 100 * (1 - (d.creditImpot || 0) / 100);
-      o.push({ titre: `Rembourser : ${d.nom}`, sous: `${nb(eff * 100, 2)} % d'intérêt évité, sans risque${d.creditImpot ? " (après le crédit d'impôt)" : ""}${d.type === "hypotheque" ? " ; dans la limite du remboursement anticipé" : ""}`, v: 1000 * Math.pow(1 + eff, N) });
+      // Taux effectif d'une année, avec la composition de la dette : comparable au rendement des placements.
+      const credit = 1 - (d.creditImpot || 0) / 100, eff = Math.pow(1 + C.tauxMensuel(d, d.taux) * credit, 12) - 1;
+      o.push({ titre: `Rembourser : ${d.nom}`, sous: `${nb(d.taux * credit, 2)} % d'intérêt évité, sans risque${d.creditImpot ? " (après le crédit d'impôt)" : ""}${d.type === "hypotheque" ? " ; dans la limite du remboursement anticipé" : ""}`, v: 1000 * Math.pow(1 + eff, N) });
     });
     return o.sort((a, b) => b.v - a.v);
   }
